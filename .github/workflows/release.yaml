@@ -8,110 +8,194 @@ concurrency:
   group: deploy-main
   cancel-in-progress: false
 
-permissions:
-  id-token: write
-  contents: write
+permissions: {}
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
+      - name: Check that the tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "Tag ${GITHUB_REF_NAME} points to a commit that is not on main" >&2
+            exit 1
+          fi
+
+      # No dependency cache here, so the deployed jar is never built from a restored cache
       - name: Setup JDK
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: corretto
           java-version: 25
-          cache: maven
 
       - name: Read project version from pom.xml
         id: ver
         run: |
-          VERSION=$(mvn -q -Dexec.executable=echo -Dexec.args='${project.version}' --non-recursive org.codehaus.mojo:exec-maven-plugin:3.5.0:exec)
+          set -Eeuo pipefail
+          VERSION="$(./mvnw -q -DforceStdout help:evaluate -Dexpression=project.version)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Check that the tag matches the pom version
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          if [ "${GITHUB_REF_NAME#v}" != "${{ steps.ver.outputs.version }}" ]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match pom version ${{ steps.ver.outputs.version }}" >&2
+          if [ "${GITHUB_REF_NAME#v}" != "$VERSION" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match pom version ${VERSION}" >&2
             exit 1
           fi
-
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ secrets.AWS_REGION }}
 
       - name: Build
         id: package
         run: |
           set -Eeuo pipefail
-          mvn -B clean verify
-          BUILD_DIR=$(mvn help:evaluate -Dexpression=project.build.directory -q -DforceStdout)
-          JAR_FILE=$(ls "${BUILD_DIR}" | grep '.jar$' | grep -v '^original')
-          DEPLOY_DIR="${BUILD_DIR}/deployment"
-          mkdir -p "$DEPLOY_DIR"
-          cp "${BUILD_DIR}/${JAR_FILE}" "${DEPLOY_DIR}/${JAR_FILE}"
-          echo "deployment-file=${DEPLOY_DIR}/${JAR_FILE}" >> "$GITHUB_OUTPUT"
+          ./mvnw -B clean verify
+
+          BUILD_DIR="$(./mvnw -q -DforceStdout help:evaluate -Dexpression=project.build.directory)"
+          FINAL_NAME="$(./mvnw -q -DforceStdout help:evaluate -Dexpression=project.build.finalName)"
+          JAR_FILE="${BUILD_DIR}/${FINAL_NAME}.jar"
+
+          if [ ! -f "${JAR_FILE}" ]; then
+            echo "Expected shaded jar not found at ${JAR_FILE}" >&2
+            ls -lah "${BUILD_DIR}" >&2
+            exit 1
+          fi
+
+          echo "deployment-file=${JAR_FILE}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload jar for the deploy and release jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-jar
+          path: ${{ steps.package.outputs.deployment-file }}
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+    steps:
+      - name: Download jar
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-jar
+          path: dist
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
 
       - name: Upload artifact to S3
-        run: |
-          FILE='${{ steps.package.outputs.deployment-file }}'
-          aws s3 cp "$FILE" "s3://${{ secrets.S3_BUCKET_NAME }}/${{ github.sha }}.jar"
+        env:
+          S3_BUCKET_NAME: ${{ secrets.S3_BUCKET_NAME }}
+        run: aws s3 cp dist/*.jar "s3://${S3_BUCKET_NAME}/${GITHUB_SHA}.jar"
 
       - name: Update Lambda from S3
         id: lambda
+        env:
+          LAMBDA_FUNCTION_NAME: ${{ secrets.LAMBDA_FUNCTION_NAME }}
+          S3_BUCKET_NAME: ${{ secrets.S3_BUCKET_NAME }}
         run: |
-          VERSION=$(aws lambda update-function-code \
-            --function-name "${{ secrets.LAMBDA_FUNCTION_NAME }}" \
-            --s3-bucket "${{ secrets.S3_BUCKET_NAME }}" \
-            --s3-key "${{ github.sha }}.jar" \
+          set -Eeuo pipefail
+          VERSION="$(aws lambda update-function-code \
+            --function-name "$LAMBDA_FUNCTION_NAME" \
+            --s3-bucket "$S3_BUCKET_NAME" \
+            --s3-key "${GITHUB_SHA}.jar" \
             --publish \
             --query Version \
-            --output text)
+            --output text)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Wait for the published version to be active
+        env:
+          LAMBDA_FUNCTION_NAME: ${{ secrets.LAMBDA_FUNCTION_NAME }}
+          VERSION: ${{ steps.lambda.outputs.version }}
         run: |
           aws lambda wait published-version-active \
-            --function-name "${{ secrets.LAMBDA_FUNCTION_NAME }}" \
-            --qualifier "${{ steps.lambda.outputs.version }}"
+            --function-name "$LAMBDA_FUNCTION_NAME" \
+            --qualifier "$VERSION"
 
       - name: Point the live alias at the new version
+        env:
+          LAMBDA_FUNCTION_NAME: ${{ secrets.LAMBDA_FUNCTION_NAME }}
+          VERSION: ${{ steps.lambda.outputs.version }}
         run: |
-          FUNCTION_NAME="${{ secrets.LAMBDA_FUNCTION_NAME }}"
-          VERSION="${{ steps.lambda.outputs.version }}"
-
-          if OUTPUT=$(aws lambda get-alias --function-name "$FUNCTION_NAME" --name live 2>&1); then
-            aws lambda update-alias --function-name "$FUNCTION_NAME" --name live --function-version "$VERSION"
+          if OUTPUT="$(aws lambda get-alias --function-name "$LAMBDA_FUNCTION_NAME" --name live 2>&1)"; then
+            aws lambda update-alias \
+              --function-name "$LAMBDA_FUNCTION_NAME" \
+              --name live \
+              --function-version "$VERSION" \
+              --query FunctionVersion \
+              --output text
           elif grep -q "ResourceNotFoundException" <<< "$OUTPUT"; then
-            aws lambda create-alias --function-name "$FUNCTION_NAME" --name live --function-version "$VERSION"
+            aws lambda create-alias \
+              --function-name "$LAMBDA_FUNCTION_NAME" \
+              --name live \
+              --function-version "$VERSION" \
+              --query FunctionVersion \
+              --output text
           else
             echo "$OUTPUT" >&2
             exit 1
           fi
 
+  release:
+    needs: [ build, deploy ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download jar
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-jar
+          path: dist
+
       - name: Extract release notes from CHANGELOG.md
         id: notes
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          VER="${{ steps.ver.outputs.version }}"
-          awk -v ver="$VER" 'BEGIN { regex="^##[[:space:]]+\\[?" ver "\\]?(\\s*-.*)?$" } $0 ~ regex {flag=1; next} flag && /^##[[:space:]]/ {flag=0} flag' CHANGELOG.md > RELEASE_NOTES.md || true
+          awk -v ver="$VERSION" '
+            /^## / { found = index($0, "## [" ver "]") == 1; next }
+            /^\[[^]]+\]:/ { found = 0 }
+            found
+          ' CHANGELOG.md > RELEASE_NOTES.md
+
           if [ ! -s RELEASE_NOTES.md ]; then
-            echo "No changelog section found for ${VER}." > RELEASE_NOTES.md
+            echo "No changelog section found for ${VERSION}." > RELEASE_NOTES.md
           fi
           echo "path=RELEASE_NOTES.md" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release using CHANGELOG section
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: ${{ github.ref_name }}
           name: cta-holiday-bot ${{ github.ref_name }}
           body_path: ${{ steps.notes.outputs.path }}
           overwrite_files: true
+          fail_on_unmatched_files: true
           files: |
-            ${{ steps.package.outputs.deployment-file }}
+            dist/*.jar
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
