@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-11-28
+
+### Changed
+
+- The release workflow now has separate build, deploy, and release jobs, and requires the tagged commit to be on `main`.
+- Harden the GitHub Actions workflows and verify the Maven download with a SHA-256 checksum.
+- Bump `com.cta4j:cta4j-java-sdk` from `8.0.1` to `8.0.2`.
+- Bump the AWS SDK BOM from `2.59.3` to `2.59.10`.
+- Bump `org.springframework.cloud:spring-cloud-function-adapter-aws` from `5.0.5` to `5.1.0`, now managed by the
+  Spring Cloud `2026.0.0` BOM.
+- Bump `com.rollbar:rollbar-java` from `2.1.0` to `2.4.0`.
+- Bump `com.amazonaws.secretsmanager:aws-secretsmanager-caching-java` from `2.2.0` to `2.2.1`.
+- Bump `org.apache.maven:apache-maven` from `3.9.11` to `3.10.2` in the Maven wrapper.
+- Update the README with the release workflow requirements.
+
 ## [2.0.2] - 2026-11-23
 
 ### Changed
@@ -126,7 +141,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial release of bot.
 
-[Unreleased]: https://github.com/lbkulinski/cta-holiday-bot/compare/v2.0.2...HEAD
+[Unreleased]: https://github.com/lbkulinski/cta-holiday-bot/compare/v2.0.3...HEAD
+[2.0.3]: https://github.com/lbkulinski/cta-holiday-bot/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/lbkulinski/cta-holiday-bot/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/lbkulinski/cta-holiday-bot/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/lbkulinski/cta-holiday-bot/compare/v1.0.4...v2.0.0
