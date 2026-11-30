@@ -106,7 +106,7 @@ the environment variables above and AWS credentials that can read the secret.
 - Pushing a `v*` tag runs the release workflow, which builds the JAR, publishes a new Lambda version, moves the `live`
   alias to it, and creates a GitHub release with the JAR and the version's `CHANGELOG.md` notes
   - The tag must match the version in `pom.xml` (e.g. `v1.2.3`) and point to a commit on `main`
-  - The workflow needs these repository secrets: `AWS_ROLE_ARN` (a role GitHub Actions can assume through OIDC),
+  - The workflow needs these repository variables: `AWS_ROLE_ARN` (a role GitHub Actions can assume through OIDC),
     `AWS_REGION`, `S3_BUCKET_NAME`, and `LAMBDA_FUNCTION_NAME`
 - Point your trigger (e.g. EventBridge) at the `live` alias ARN, which the first release creates. Enabling SnapStart for
   published versions reduces cold starts, but only invocations through the alias or a version use it
