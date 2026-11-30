@@ -96,19 +96,19 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ secrets.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
 
       - name: Upload artifact to S3
         env:
-          S3_BUCKET_NAME: ${{ secrets.S3_BUCKET_NAME }}
+          S3_BUCKET_NAME: ${{ vars.S3_BUCKET_NAME }}
         run: aws s3 cp dist/*.jar "s3://${S3_BUCKET_NAME}/${GITHUB_SHA}.jar"
 
       - name: Update Lambda from S3
         id: lambda
         env:
-          LAMBDA_FUNCTION_NAME: ${{ secrets.LAMBDA_FUNCTION_NAME }}
-          S3_BUCKET_NAME: ${{ secrets.S3_BUCKET_NAME }}
+          LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME }}
+          S3_BUCKET_NAME: ${{ vars.S3_BUCKET_NAME }}
         run: |
           set -Eeuo pipefail
           VERSION="$(aws lambda update-function-code \
@@ -122,7 +122,7 @@ jobs:
 
       - name: Wait for the published version to be active
         env:
-          LAMBDA_FUNCTION_NAME: ${{ secrets.LAMBDA_FUNCTION_NAME }}
+          LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME }}
           VERSION: ${{ steps.lambda.outputs.version }}
         run: |
           aws lambda wait published-version-active \
@@ -131,7 +131,7 @@ jobs:
 
       - name: Point the live alias at the new version
         env:
-          LAMBDA_FUNCTION_NAME: ${{ secrets.LAMBDA_FUNCTION_NAME }}
+          LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME }}
           VERSION: ${{ steps.lambda.outputs.version }}
         run: |
           if OUTPUT="$(aws lambda get-alias --function-name "$LAMBDA_FUNCTION_NAME" --name live 2>&1)"; then
