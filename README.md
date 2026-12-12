@@ -9,8 +9,8 @@ This bot posts arrival updates, map snapshots, and route information to platform
 - Fetches upcoming train arrivals using the CTA Train Tracker API
 - Tracks the Holiday Train
 - Supports run-number following (e.g. 1225 in the case of the Holiday Train)
-- Looks the run up in the CTA train locations when the follow response has no position. If that lookup fails, the
-  failure is logged and reported to Rollbar, and the post is text only
+- Looks the run up in the CTA train locations when the follow response has no position (or reports it as `0, 0`).
+  If that lookup fails, the failure is logged and reported to Rollbar, and the post is text only
 
 ### Map Snapshot Generation
 - Creates map snapshots using Mapbox

@@ -52,6 +52,10 @@ class PostServiceTest {
     private static final Coordinates LOCATION_COORDINATES =
         new Coordinates(new BigDecimal("41.97"), new BigDecimal("-87.66"), 180);
 
+    // The CTA reports 0, 0 for a train whose position it doesn't know
+    private static final Coordinates ZERO_COORDINATES =
+        new Coordinates(BigDecimal.ZERO, BigDecimal.ZERO, 90);
+
     private static final ArrivalMetadata METADATA =
         new ArrivalMetadata(RUN, TrainDirection.NORTHBOUND, COORDINATES, "");
 
@@ -262,6 +266,40 @@ class PostServiceTest {
         assertThat(post.image()).isNotNull();
         assertThat(post.image().file()).isSameAs(file);
         verify(this.locationsApi, never()).list();
+    }
+
+    @Test
+    void usesLocationCoordinatesWhenFollowCoordinatesAreZero() {
+        var arrival = arrival(TrainLine.RED, "Howard", "Dest", NOON_THIRTY_CHICAGO);
+        var holidayTrain = locationTrain(RUN, LOCATION_COORDINATES);
+
+        givenFollowTrain(new FollowTrain(ZERO_COORDINATES, List.of(arrival)));
+        givenLocationsApi();
+        when(this.locationsApi.findByLine(TrainLine.RED))
+            .thenReturn(List.of(new TrainLocations(TrainLine.RED, List.of(holidayTrain))));
+        when(this.mapboxClient.generateMap(LOCATION_COORDINATES)).thenReturn(new File("map.png"));
+
+        Post post = this.postService.buildPost(RUN);
+
+        assertThat(post).isNotNull();
+        assertThat(post.image()).isNotNull();
+    }
+
+    @Test
+    void returnsTextOnlyPostWhenLocationCoordinatesAreZero() {
+        var arrival = arrival(TrainLine.RED, "Howard", "Dest", NOON_THIRTY_CHICAGO);
+        var holidayTrain = locationTrain(RUN, ZERO_COORDINATES);
+
+        givenFollowTrain(new FollowTrain(null, List.of(arrival)));
+        givenLocationsApi();
+        when(this.locationsApi.findByLine(TrainLine.RED))
+            .thenReturn(List.of(new TrainLocations(TrainLine.RED, List.of(holidayTrain))));
+
+        Post post = this.postService.buildPost(RUN);
+
+        assertThat(post).isNotNull();
+        assertThat(post.image()).isNull();
+        verifyNoInteractions(this.mapboxClient, this.rollbar);
     }
 
     @Test
