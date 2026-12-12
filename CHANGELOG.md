@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-12-12
+
+### Changed
+
+- When the CTA follow response has no position for the train, `PostService` now looks the run up in the CTA train
+  locations, so the post can still include a map. If that lookup fails, the failure is logged and reported to Rollbar,
+  and the post is text only.
+- The release workflow now reads the AWS role ARN, region, S3 bucket name, and Lambda function name from repository
+  variables instead of secrets.
+- Bump `aws-actions/configure-aws-credentials` from `6.3.1` to `6.3.2`.
+- Bump `softprops/action-gh-release` from `3.0.4` to `3.0.5`.
+
 ## [2.0.3] - 2026-11-28
 
 ### Changed
@@ -141,7 +153,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial release of bot.
 
-[Unreleased]: https://github.com/lbkulinski/cta-holiday-bot/compare/v2.0.3...HEAD
+[Unreleased]: https://github.com/lbkulinski/cta-holiday-bot/compare/v2.0.4...HEAD
+[2.0.4]: https://github.com/lbkulinski/cta-holiday-bot/compare/v2.0.3...v2.0.4
 [2.0.3]: https://github.com/lbkulinski/cta-holiday-bot/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/lbkulinski/cta-holiday-bot/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/lbkulinski/cta-holiday-bot/compare/v2.0.0...v2.0.1

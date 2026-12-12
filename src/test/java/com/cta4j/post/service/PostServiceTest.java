@@ -11,6 +11,10 @@ import com.cta4j.train.common.model.TrainDirection;
 import com.cta4j.train.common.model.TrainLine;
 import com.cta4j.train.follow.FollowApi;
 import com.cta4j.train.follow.model.FollowTrain;
+import com.cta4j.train.location.LocationsApi;
+import com.cta4j.train.location.exception.Cta4jLocationsException;
+import com.cta4j.train.location.model.LocationTrain;
+import com.cta4j.train.location.model.TrainLocations;
 import com.rollbar.notifier.Rollbar;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +25,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.File;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -29,6 +34,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -43,6 +49,9 @@ class PostServiceTest {
     private static final Coordinates COORDINATES =
         new Coordinates(new BigDecimal("41.88"), new BigDecimal("-87.63"), 90);
 
+    private static final Coordinates LOCATION_COORDINATES =
+        new Coordinates(new BigDecimal("41.97"), new BigDecimal("-87.66"), 180);
+
     private static final ArrivalMetadata METADATA =
         new ArrivalMetadata(RUN, TrainDirection.NORTHBOUND, COORDINATES, "");
 
@@ -51,6 +60,9 @@ class PostServiceTest {
 
     @Mock
     private FollowApi followApi;
+
+    @Mock
+    private LocationsApi locationsApi;
 
     @Mock
     private MapboxClient mapboxClient;
@@ -79,6 +91,16 @@ class PostServiceTest {
 
     private void givenFollowApi() {
         when(this.trainApi.follow()).thenReturn(this.followApi);
+    }
+
+    private void givenLocationsApi() {
+        when(this.trainApi.locations()).thenReturn(this.locationsApi);
+    }
+
+    private static LocationTrain locationTrain(String run, Coordinates coordinates) {
+        return new LocationTrain(
+            run, "dest-id", "Dest", TrainDirection.NORTHBOUND, "station-id", "stop-id", "Station",
+            NOON_THIRTY_CHICAGO.minusSeconds(60), NOON_THIRTY_CHICAGO, false, false, null, coordinates);
     }
 
     private static Arrival arrival(TrainLine line, String station, String destination, Instant arrivalTime) {
@@ -221,10 +243,55 @@ class PostServiceTest {
     }
 
     @Test
-    void returnsTextOnlyPostWhenCoordinatesAreMissing() {
+    void usesLocationCoordinatesWhenFollowCoordinatesAreMissing() {
+        var file = new File("map.png");
         var arrival = arrival(TrainLine.RED, "Howard", "Dest", NOON_THIRTY_CHICAGO);
 
+        var otherTrain = locationTrain("999", COORDINATES);
+        var holidayTrain = locationTrain(RUN, LOCATION_COORDINATES);
+
         givenFollowTrain(new FollowTrain(null, List.of(arrival)));
+        givenLocationsApi();
+        when(this.locationsApi.findByLine(TrainLine.RED))
+            .thenReturn(List.of(new TrainLocations(TrainLine.RED, List.of(otherTrain, holidayTrain))));
+        when(this.mapboxClient.generateMap(LOCATION_COORDINATES)).thenReturn(file);
+
+        Post post = this.postService.buildPost(RUN);
+
+        assertThat(post).isNotNull();
+        assertThat(post.image()).isNotNull();
+        assertThat(post.image().file()).isSameAs(file);
+        verify(this.locationsApi, never()).list();
+    }
+
+    @Test
+    void searchesAllLinesForLocationWhenLineIsNull() {
+        var arrival = arrival(null, "Howard", "Loop", NOON_THIRTY_CHICAGO);
+
+        var redTrains = new TrainLocations(TrainLine.RED, List.of(locationTrain("999", COORDINATES)));
+        var blueTrains = new TrainLocations(TrainLine.BLUE, List.of(locationTrain(RUN, LOCATION_COORDINATES)));
+
+        givenFollowTrain(new FollowTrain(null, List.of(arrival)));
+        givenLocationsApi();
+        when(this.locationsApi.list()).thenReturn(List.of(redTrains, blueTrains));
+        when(this.mapboxClient.generateMap(LOCATION_COORDINATES)).thenReturn(new File("map.png"));
+
+        Post post = this.postService.buildPost(RUN);
+
+        assertThat(post).isNotNull();
+        assertThat(post.image()).isNotNull();
+        verify(this.locationsApi, never()).findByLine(null);
+    }
+
+    @Test
+    void returnsTextOnlyPostWhenNoLocationMatchesTheRun() {
+        var arrival = arrival(TrainLine.RED, "Howard", "Dest", NOON_THIRTY_CHICAGO);
+        var otherTrain = locationTrain("999", LOCATION_COORDINATES);
+
+        givenFollowTrain(new FollowTrain(null, List.of(arrival)));
+        givenLocationsApi();
+        when(this.locationsApi.findByLine(TrainLine.RED))
+            .thenReturn(List.of(new TrainLocations(TrainLine.RED, List.of(otherTrain))));
 
         Post post = this.postService.buildPost(RUN);
 
@@ -232,6 +299,39 @@ class PostServiceTest {
         assertThat(post.image()).isNull();
         assertThat(post.text()).startsWith("Red Line train to Dest");
         verifyNoInteractions(this.mapboxClient, this.rollbar);
+    }
+
+    @Test
+    void returnsTextOnlyPostWhenThereAreNoTrainLocations() {
+        var arrival = arrival(TrainLine.RED, "Howard", "Dest", NOON_THIRTY_CHICAGO);
+
+        givenFollowTrain(new FollowTrain(null, List.of(arrival)));
+        givenLocationsApi();
+        when(this.locationsApi.findByLine(TrainLine.RED)).thenReturn(List.of());
+
+        Post post = this.postService.buildPost(RUN);
+
+        assertThat(post).isNotNull();
+        assertThat(post.image()).isNull();
+        verifyNoInteractions(this.mapboxClient, this.rollbar);
+    }
+
+    @Test
+    void fallsBackToTextOnlyPostAndReportsToRollbarWhenLocationLookupFails() {
+        var arrival = arrival(TrainLine.RED, "Howard", "Dest", NOON_THIRTY_CHICAGO);
+        var failure = new Cta4jLocationsException("Failed to fetch locations", new IOException("boom"));
+
+        givenFollowTrain(new FollowTrain(null, List.of(arrival)));
+        givenLocationsApi();
+        when(this.locationsApi.findByLine(TrainLine.RED)).thenThrow(failure);
+
+        Post post = this.postService.buildPost(RUN);
+
+        assertThat(post).isNotNull();
+        assertThat(post.text()).startsWith("Red Line train to Dest");
+        assertThat(post.image()).isNull();
+        verify(this.rollbar).error(failure, "Failed to fetch train locations");
+        verifyNoInteractions(this.mapboxClient);
     }
 
     @Test
@@ -244,6 +344,7 @@ class PostServiceTest {
         this.postService.buildPost(RUN);
 
         verify(this.mapboxClient).generateMap(COORDINATES);
+        verify(this.trainApi, never()).locations();
     }
 
     @Test
