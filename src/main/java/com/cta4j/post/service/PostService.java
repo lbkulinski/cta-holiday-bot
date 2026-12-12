@@ -79,7 +79,7 @@ public final class PostService {
 
         Coordinates coordinates = followTrain.coordinates();
 
-        if (coordinates == null) {
+        if (this.hasNoPosition(coordinates)) {
             List<TrainLocations> trainLocations;
 
             try {
@@ -101,7 +101,7 @@ public final class PostService {
                                                         .filter(train -> Objects.equals(train.run(), run))
                                                         .findAny().orElse(null);
 
-            if (locationTrain == null) {
+            if (locationTrain == null || this.hasNoPosition(locationTrain.coordinates())) {
                 return new Post(text, null);
             }
 
@@ -126,6 +126,11 @@ public final class PostService {
         var image = new Post.Image(file, alt);
 
         return new Post(text, image);
+    }
+
+    private boolean hasNoPosition(@Nullable Coordinates coordinates) {
+        return coordinates == null
+            || (coordinates.latitude().signum() == 0 && coordinates.longitude().signum() == 0);
     }
 
     private String buildText(Arrival arrival) {
