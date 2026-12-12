@@ -8,6 +8,9 @@ import com.cta4j.train.TrainApi;
 import com.cta4j.train.common.model.Arrival;
 import com.cta4j.train.common.model.TrainLine;
 import com.cta4j.train.follow.model.FollowTrain;
+import com.cta4j.train.location.exception.Cta4jLocationsException;
+import com.cta4j.train.location.model.LocationTrain;
+import com.cta4j.train.location.model.TrainLocations;
 import com.rollbar.notifier.Rollbar;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NullMarked;
@@ -77,7 +80,32 @@ public final class PostService {
         Coordinates coordinates = followTrain.coordinates();
 
         if (coordinates == null) {
-            return new Post(text, null);
+            List<TrainLocations> trainLocations;
+
+            try {
+                trainLocations = arrival.line() == null
+                    ? this.trainApi.locations().list()
+                    : this.trainApi.locations().findByLine(arrival.line());
+            } catch (Cta4jLocationsException e) {
+                var message = "Failed to fetch train locations";
+
+                log.error(message, e);
+                this.rollbar.error(e, message);
+
+                return new Post(text, null);
+            }
+
+            LocationTrain locationTrain = trainLocations.stream()
+                                                        .map(TrainLocations::trains)
+                                                        .flatMap(List::stream)
+                                                        .filter(train -> Objects.equals(train.run(), run))
+                                                        .findAny().orElse(null);
+
+            if (locationTrain == null) {
+                return new Post(text, null);
+            }
+
+            coordinates = locationTrain.coordinates();
         }
 
         File file;

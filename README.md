@@ -9,6 +9,8 @@ This bot posts arrival updates, map snapshots, and route information to platform
 - Fetches upcoming train arrivals using the CTA Train Tracker API
 - Tracks the Holiday Train
 - Supports run-number following (e.g. 1225 in the case of the Holiday Train)
+- Looks the run up in the CTA train locations when the follow response has no position. If that lookup fails, the
+  failure is logged and reported to Rollbar, and the post is text only
 
 ### Map Snapshot Generation
 - Creates map snapshots using Mapbox
@@ -34,7 +36,7 @@ This bot posts arrival updates, map snapshots, and route information to platform
 - Spring `RestClient` for Bluesky and Mastodon
 - ScribeJava (OAuth 1.0a) for Twitter/X
 - AWS Secrets Manager for credentials, with caching
-- Rollbar for error reporting, including image failures that fall back to a text-only post
+- Rollbar for error reporting, including failures that fall back to a text-only post
 - Deployed to AWS Lambda
 
 ## Getting Started
@@ -131,8 +133,8 @@ The image has alt text:
 > Map showing the current location of the Red Line train to Howard, marked with a pin. It is heading to Belmont.
 
 When the arrival has no line, the text says "Holiday train" instead, for example "Holiday train to Howard will be
-arriving at Belmont…". The post is text only if the train's position isn't available, the map can't be generated, or
-the image upload fails.
+arriving at Belmont…". The post is text only if neither the follow response nor the train locations have the train's
+position, the location lookup fails, the map can't be generated, or the image upload fails.
 
 ## Future Enhancements
 - Full Threads API integration
